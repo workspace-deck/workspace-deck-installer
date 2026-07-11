@@ -3,54 +3,54 @@
 set -euo pipefail
 
 REPO="${WORKSPACE_DECK_GITHUB_REPO:-workspace-deck/workspace-deck}"
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/workspace-deck"
+TOKEN_FILE="${WORKSPACE_DECK_GITHUB_TOKEN_FILE:-${CONFIG_DIR}/github-token}"
+TOKEN="${WORKSPACE_DECK_GITHUB_TOKEN:-}"
+INSTALLER_TMP="${CONFIG_DIR}/install.sh.tmp"
 
-as_root() {
-  if [[ "$(id -u)" == 0 ]]; then
-    "$@"
-  elif command -v sudo >/dev/null 2>&1; then
-    sudo "$@"
-  else
-    echo "Administrator access is required to install GitHub CLI." >&2
-    exit 1
-  fi
+cleanup() {
+  rm -f "${INSTALLER_TMP}"
 }
+trap cleanup EXIT
 
-install_gh() {
-  if command -v gh >/dev/null 2>&1; then
-    return
-  fi
-
-  echo "GitHub CLI is not installed; installing it now."
-  if command -v apt-get >/dev/null 2>&1; then
-    as_root apt-get update
-    as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y gh ca-certificates curl
-  elif command -v dnf >/dev/null 2>&1; then
-    as_root dnf install -y gh ca-certificates curl
-  elif command -v brew >/dev/null 2>&1; then
-    brew install gh
-  else
-    echo "Cannot install GitHub CLI automatically on this system." >&2
-    echo "Install gh from https://cli.github.com/ and rerun this command." >&2
-    exit 1
-  fi
-}
-
-install_gh
-
-if ! gh auth status --hostname github.com >/dev/null 2>&1; then
-  echo "Opening GitHub browser authentication."
-  gh auth login --hostname github.com --git-protocol https --web
-fi
-
-if ! gh repo view "${REPO}" >/dev/null 2>&1; then
-  account="$(gh api user --jq .login 2>/dev/null || echo unknown)"
-  echo "GitHub account '${account}' cannot read the private repository ${REPO}." >&2
-  echo "Ask a repository owner to grant this account read access, then rerun." >&2
+if ! command -v curl >/dev/null 2>&1; then
+  echo "curl is required. On Ubuntu/WSL run: sudo apt-get install -y curl ca-certificates" >&2
   exit 1
 fi
 
+mkdir -p "${CONFIG_DIR}"
+if [[ -z "${TOKEN}" && -s "${TOKEN_FILE}" ]]; then
+  TOKEN="$(cat "${TOKEN_FILE}")"
+fi
+if [[ -z "${TOKEN}" ]]; then
+  if [[ ! -r /dev/tty ]]; then
+    echo "Set WORKSPACE_DECK_GITHUB_TOKEN or run this installer from an interactive terminal." >&2
+    exit 1
+  fi
+  read -r -s -p "GitHub read-only token: " TOKEN </dev/tty
+  echo >/dev/tty
+fi
+if [[ -z "${TOKEN}" ]]; then
+  echo "GitHub token cannot be empty." >&2
+  exit 1
+fi
+
+umask 077
+printf '%s\n' "${TOKEN}" >"${TOKEN_FILE}"
+chmod 600 "${TOKEN_FILE}"
+
+echo "Checking private repository access."
+if ! curl -fsSL \
+  -H "Authorization: Bearer ${TOKEN}" \
+  -H "Accept: application/vnd.github.raw+json" \
+  "https://api.github.com/repos/${REPO}/contents/install.sh" \
+  -o "${INSTALLER_TMP}"; then
+  echo "The token cannot read ${REPO}. Grant Contents: Read-only access and try again." >&2
+  exit 1
+fi
+
+chmod 700 "${INSTALLER_TMP}"
 echo "GitHub access verified. Starting the private installer."
-bash <(
-  gh api -H "Accept: application/vnd.github.raw+json" \
-    "repos/${REPO}/contents/install.sh"
-) "$@"
+WORKSPACE_DECK_GITHUB_TOKEN="${TOKEN}" \
+WORKSPACE_DECK_GITHUB_TOKEN_FILE="${TOKEN_FILE}" \
+  bash "${INSTALLER_TMP}" "$@"
