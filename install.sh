@@ -36,9 +36,6 @@ if [[ -z "${TOKEN}" ]]; then
 fi
 
 umask 077
-printf '%s\n' "${TOKEN}" >"${TOKEN_FILE}"
-chmod 600 "${TOKEN_FILE}"
-
 echo "Checking private repository access."
 if ! curl -fsSL \
   -H "Authorization: Bearer ${TOKEN}" \
@@ -49,6 +46,8 @@ if ! curl -fsSL \
   exit 1
 fi
 
+printf '%s\n' "${TOKEN}" >"${TOKEN_FILE}"
+chmod 600 "${TOKEN_FILE}"
 chmod 700 "${INSTALLER_TMP}"
 echo "GitHub access verified. Starting the private installer."
 WORKSPACE_DECK_GITHUB_TOKEN="${TOKEN}" \
